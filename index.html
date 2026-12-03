@@ -135,8 +135,8 @@ input[type=range]{width:100%;height:36px;accent-color:var(--acc)}
   <ul>
     <li><b>S Pen</b>: draw to paint. Fingers move the view.</li>
     <li><b>One finger</b>: paints in ✎ Paint mode, rotates in ✋ View mode.</li>
-    <li><b>Two fingers</b>: drag to rotate, pinch to zoom.</li>
-    <li><b>Three fingers</b>: drag to pan.</li>
+    <li><b>Two fingers</b>: drag to move the model, pinch to zoom towards your fingers.</li>
+    <li><b>Three fingers</b>: drag to rotate (handy when one finger is painting).</li>
     <li><b>Mouse</b>: left paints, right drag rotates, middle drag (or Shift + right) pans, wheel zooms.</li>
     <li><b>Keys</b>: 1–4 colour, [ ] brush size, Ctrl+Z / Ctrl+Y undo / redo.</li>
     <li>Brushes only paint surfaces facing you that are joined to the spot you touch, so they won't bleed through to the back.</li>
@@ -778,6 +778,15 @@ function multiState() {
 function orbit(dx, dy) { cam.yaw -= dx * 0.008; cam.pitch = Math.max(-1.55, Math.min(1.55, cam.pitch + dy * 0.008)); updCam(); }
 function pan(dx, dy) { const k = 2 * cam.dist * Math.tan(cam.fov / 2) / canvas.clientHeight; for (let i = 0; i < 3; i++) cam.target[i] += (-cam.r[i] * dx + cam.u[i] * dy) * k; updCam(); }
 function zoom(f) { cam.dist = Math.max(S.diag * 0.02, Math.min(S.diag * 20, cam.dist * f)); updCam(); }
+// zoom keeping the point under (cx, cy) fixed on screen
+function zoomAt(f, cx, cy) {
+  const k = 2 * cam.dist * Math.tan(cam.fov / 2) / canvas.clientHeight;
+  const nd = Math.max(S.diag * 0.02, Math.min(S.diag * 20, cam.dist * f));
+  const k2 = k * nd / cam.dist;
+  const ox = cx - canvas.clientWidth / 2, oy = cy - canvas.clientHeight / 2;
+  for (let i = 0; i < 3; i++) cam.target[i] += (cam.r[i] * ox - cam.u[i] * oy) * (k - k2);
+  cam.dist = nd; updCam();
+}
 
 canvas.addEventListener('pointerdown', (e) => {
   if (!S.mesh) return;
@@ -785,7 +794,7 @@ canvas.addEventListener('pointerdown', (e) => {
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
   if (e.pointerType === 'pen' && !S.penSeen) {
     S.penSeen = true; S.fingerPaints = false; $('cFinger').checked = false;
-    toast('S Pen detected: the pen paints, a finger rotates, pinch zooms');
+    toast('S Pen detected: the pen paints, one finger rotates, two fingers move and zoom');
   }
   const x = e.clientX, y = e.clientY;
   if (e.pointerType === 'touch' && ptrs.size >= 2) {
@@ -814,8 +823,8 @@ canvas.addEventListener('pointermove', (e) => {
     const m = multiState(); if (!m) return;
     const pv = G.prev;
     if (pv && pv.n === m.n) {
-      if (m.n === 2) { orbit(m.cx - pv.cx, m.cy - pv.cy); if (pv.dist > 10 && m.dist > 10) zoom(pv.dist / m.dist); }
-      else pan(m.cx - pv.cx, m.cy - pv.cy);
+      if (m.n === 2) { pan(m.cx - pv.cx, m.cy - pv.cy); if (pv.dist > 10 && m.dist > 10) zoomAt(pv.dist / m.dist, m.cx, m.cy); }
+      else orbit(m.cx - pv.cx, m.cy - pv.cy);
     }
     G.prev = m; return;
   }
@@ -842,7 +851,7 @@ canvas.addEventListener('pointerup', up);
 canvas.addEventListener('pointercancel', up);
 canvas.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch' && !G) cur.style.display = 'none'; });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (S.mesh) zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (S.mesh) zoomAt(Math.exp(e.deltaY * 0.0012), e.clientX, e.clientY); }, { passive: false });
 
 /* --- UI --- */
 const logMap = (v, a, b) => a * Math.pow(b / a, v / 1000);
