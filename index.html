@@ -1,0 +1,988 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#16181d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>STL Painter</title>
+<style>
+/* VOICE: workshop tool, quiet and direct
+   IDEA: a paint bench beside the print bed
+   PICTURE: the model itself, full screen
+   COLOUR and TYPE: graphite UI, the four filament colours as the only accents; system sans
+   LAYOUT: canvas fills screen, tool rail left, action bar top, big touch targets */
+:root{--bg:#16181d;--panel:#1f2229;--line:#33373f;--ink:#e9ebef;--dim:#9aa0aa;--acc:#4ea1ff}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+#gl{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+#cursor{position:fixed;pointer-events:none;border:2px solid #fff;box-shadow:0 0 0 1.5px rgba(0,0,0,.7),inset 0 0 0 1.5px rgba(0,0,0,.5);transform:translate(-50%,-50%);display:none;z-index:2}
+#top{position:fixed;top:0;left:0;right:0;display:flex;gap:6px;padding:8px;align-items:center;flex-wrap:wrap;z-index:5;pointer-events:none}
+#top>*{pointer-events:auto}
+.sp{flex:1}
+button,select,label.btn{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:46px;min-width:46px;padding:0 14px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+button:active{filter:brightness(1.3)}
+button:disabled{opacity:.4}
+button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+button.pri{background:#2e8b57;border-color:#2e8b57;color:#fff;font-weight:600}
+button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#side{position:fixed;left:8px;top:64px;bottom:8px;width:236px;background:rgba(31,34,41,.94);border:1px solid var(--line);border-radius:14px;padding:12px;overflow-y:auto;z-index:4;display:flex;flex-direction:column;gap:14px;transition:transform .2s}
+#side.hide{transform:translateX(-260px)}
+h3{margin:0 0 6px;font-size:12px;color:var(--dim);font-weight:600}
+.row{display:flex;gap:6px;flex-wrap:wrap}
+.row>button{flex:1;padding:0 8px}
+.sw{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.sw .c{position:relative;height:58px;border-radius:10px;border:3px solid transparent;cursor:pointer;display:flex;align-items:flex-end;justify-content:flex-start;padding:3px 6px;font-weight:700;font-size:13px;color:#000;text-shadow:0 0 3px #fff}
+.sw .c.sel{border-color:#fff;box-shadow:0 0 0 2px var(--acc)}
+.sw input{position:absolute;right:2px;top:2px;width:22px;height:22px;border:0;padding:0;background:none;opacity:.9}
+input[type=range]{width:100%;height:36px;accent-color:var(--acc)}
+.val{float:right;color:var(--ink);font-variant-numeric:tabular-nums}
+.chk{display:flex;align-items:center;gap:8px;min-height:36px;font-size:14px}
+.chk input{width:22px;height:22px;accent-color:var(--acc)}
+.note{font-size:12px;color:var(--dim)}
+#info{position:fixed;right:10px;bottom:8px;font-size:12px;color:var(--dim);z-index:3;text-align:right;pointer-events:none}
+#toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#000c;color:#fff;padding:10px 16px;border-radius:10px;z-index:9;display:none;max-width:90vw;text-align:center}
+#empty{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;z-index:1;pointer-events:none;text-align:center;padding:20px}
+#empty>*{pointer-events:auto}
+#empty h1{font-size:34px;line-height:1.05;margin:0;font-weight:700}
+#empty p{color:var(--dim);margin:0;max-width:440px}
+#help{position:fixed;inset:0;background:#000a;z-index:10;display:none;align-items:center;justify-content:center;padding:16px}
+#help>div{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;max-width:520px;max-height:90vh;overflow:auto}
+#help li{margin:4px 0}
+#busy{position:fixed;inset:0;background:#0008;z-index:11;display:none;align-items:center;justify-content:center;font-size:18px}
+@media(max-width:700px){#side{width:200px}.hidesm{display:none}}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="cursor"></div>
+
+<div id="empty">
+  <h1>STL Painter</h1>
+  <p>Paint a model in up to four colours with the pen or a finger, then export a 3MF for Flash Studio.</p>
+  <label class="btn" style="background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600;padding:0 26px">Open STL or 3MF<input type="file" class="fileIn" hidden></label>
+  <button id="bResume" style="display:none;background:#2e8b57;border-color:#2e8b57;color:#fff;font-weight:600;padding:0 22px"></button>
+</div>
+
+<div id="top">
+  <button id="bPanel" title="Show or hide tools">☰</button>
+  <label class="btn" title="Open STL / 3MF">Open<input type="file" class="fileIn" hidden></label>
+  <button id="bUndo" title="Undo">↶</button>
+  <button id="bRedo" title="Redo">↷</button>
+  <button id="bMode" class="on" title="Toggle: one finger paints or rotates">✎ Paint</button>
+  <button id="bFit" title="Fit model to view">Fit</button>
+  <span class="sp"></span>
+  <button id="bHelp" title="Help">?</button>
+  <button id="bExport" class="pri">Export 3MF</button>
+</div>
+
+<div id="side">
+  <div>
+    <h3>Tool</h3>
+    <div class="row">
+      <button data-tool="round" class="on">● Round</button>
+      <button data-tool="square">■ Square</button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <button data-tool="fill">Fill area</button>
+    </div>
+  </div>
+  <div id="sizeBox">
+    <h3>Brush size <span class="val" id="vSize"></span></h3>
+    <input type="range" id="rSize" min="0" max="1000" value="400">
+    <label class="chk"><input type="checkbox" id="cPress"> Pen pressure changes size</label>
+  </div>
+  <div id="angBox" style="display:none">
+    <h3>Stop at edges sharper than <span class="val" id="vAng"></span></h3>
+    <input type="range" id="rAng" min="1" max="180" value="30">
+    <p class="note">Fill spreads over faces of the same colour until it hits a sharper edge. 180° fills the whole connected same-colour area.</p>
+  </div>
+  <div>
+    <h3>Colour (filament slot)</h3>
+    <div class="sw" id="sw"></div>
+    <p class="note">Tap to choose. The small square changes how the colour looks on screen.</p>
+    <div class="row" style="margin-top:6px"><button id="bFillAll">Paint whole model</button></div>
+  </div>
+  <div>
+    <h3>Mesh detail <span class="val" id="vRef"></span></h3>
+    <input type="range" id="rRef" min="0" max="1000" value="500">
+    <div class="row"><button id="bRefine">Split big triangles</button></div>
+    <p class="note">Paint is applied per triangle. Splitting long triangles gives crisper edges. Do it before painting if you can. It clears undo history.</p>
+  </div>
+  <div>
+    <h3>Input</h3>
+    <label class="chk"><input type="checkbox" id="cFinger" checked> Finger paints in Paint mode</label>
+    <p class="note">Unticked automatically when an S Pen is detected: the pen paints and a finger rotates.</p>
+  </div>
+  <div>
+    <h3>3MF paint format</h3>
+    <select id="sFmt" style="width:100%">
+      <option value="paint_color">Orca / Bambu (paint_color)</option>
+      <option value="slic3rpe:mmu_segmentation">PrusaSlicer (mmu_segmentation)</option>
+    </select>
+    <p class="note">Flash Studio is built on OrcaSlicer, so use the first option. If the colours don't show, try the second.</p>
+  </div>
+</div>
+
+<div id="info"></div>
+<div id="toast"></div>
+<div id="busy">Working…</div>
+<div id="help"><div>
+  <h3 style="font-size:16px;color:var(--ink)">How to use</h3>
+  <ul>
+    <li><b>S Pen</b>: draw to paint. Fingers move the view.</li>
+    <li><b>One finger</b>: paints in ✎ Paint mode, rotates in ✋ View mode.</li>
+    <li><b>Two fingers</b>: drag to rotate, pinch to zoom.</li>
+    <li><b>Three fingers</b>: drag to pan.</li>
+    <li><b>Mouse</b>: left paints, right drag rotates, middle drag (or Shift + right) pans, wheel zooms.</li>
+    <li><b>Keys</b>: 1–4 colour, [ ] brush size, Ctrl+Z / Ctrl+Y undo / redo.</li>
+    <li>Brushes only paint surfaces facing you that are joined to the spot you touch, so they won't bleed through to the back.</li>
+    <li>Colour 1 is the base colour. Unpainted areas export as colour 1. In Flash Studio, colours 1–4 map to filament slots 1–4.</li>
+  </ul>
+  <div class="row"><button id="bHelpX">Close</button></div>
+</div></div>
+
+<script id="core">
+/* ---------- Core: pure functions (no DOM) ---------- */
+const Core = (() => {
+  const BIG = 67108864; // 2^26, edge keys lo*BIG+hi stay below 2^53
+
+  function parseSTL(buf) {
+    const dv = new DataView(buf);
+    if (buf.byteLength >= 84) {
+      const n = dv.getUint32(80, true);
+      if (84 + n * 50 === buf.byteLength) {
+        const out = new Float32Array(n * 9);
+        let o = 84;
+        for (let i = 0; i < n; i++) {
+          o += 12;
+          for (let k = 0; k < 9; k++) { out[i * 9 + k] = dv.getFloat32(o, true); o += 4; }
+          o += 2;
+        }
+        return out;
+      }
+    }
+    const text = new TextDecoder().decode(buf);
+    const re = /vertex\s+([-+\d.eE]+)\s+([-+\d.eE]+)\s+([-+\d.eE]+)/g;
+    const arr = []; let m;
+    while ((m = re.exec(text))) arr.push(+m[1], +m[2], +m[3]);
+    if (arr.length < 9) throw new Error('No triangles found in this STL');
+    return new Float32Array(arr.slice(0, arr.length - (arr.length % 9)));
+  }
+
+  // triangle soup -> indexed mesh with shared vertices
+  function weld(soup, colors) {
+    const map = new Map(), pos = [], idx = [], col = [];
+    const q = 1e4, nT = soup.length / 9, vi = [0, 0, 0];
+    for (let t = 0; t < nT; t++) {
+      for (let k = 0; k < 3; k++) {
+        const o = t * 9 + k * 3, x = soup[o], y = soup[o + 1], z = soup[o + 2];
+        const key = Math.round(x * q) + ',' + Math.round(y * q) + ',' + Math.round(z * q);
+        let id = map.get(key);
+        if (id === undefined) { id = pos.length / 3; pos.push(x, y, z); map.set(key, id); }
+        vi[k] = id;
+      }
+      if (vi[0] === vi[1] || vi[1] === vi[2] || vi[0] === vi[2]) continue;
+      idx.push(vi[0], vi[1], vi[2]);
+      col.push(colors ? colors[t] : 1);
+    }
+    return { pos: new Float32Array(pos), idx: new Uint32Array(idx), col: new Uint8Array(col) };
+  }
+
+  // Split every edge longer than L (watertight: the decision is per edge), repeat.
+  function refine(mesh, L, maxTris) {
+    const pos = Array.from(mesh.pos);
+    let idx = mesh.idx, col = mesh.col;
+    const L2 = L * L;
+    for (let pass = 0; pass < 20; pass++) {
+      const mids = new Map();
+      const getMid = (a, b) => {
+        const lo = a < b ? a : b, hi = a < b ? b : a, key = lo * BIG + hi;
+        let m = mids.get(key);
+        if (m !== undefined) return m;
+        const dx = pos[a * 3] - pos[b * 3], dy = pos[a * 3 + 1] - pos[b * 3 + 1], dz = pos[a * 3 + 2] - pos[b * 3 + 2];
+        if (dx * dx + dy * dy + dz * dz <= L2) { mids.set(key, -1); return -1; }
+        m = pos.length / 3;
+        pos.push((pos[a * 3] + pos[b * 3]) / 2, (pos[a * 3 + 1] + pos[b * 3 + 1]) / 2, (pos[a * 3 + 2] + pos[b * 3 + 2]) / 2);
+        mids.set(key, m);
+        return m;
+      };
+      const nT = idx.length / 3, ni = [], nc = [];
+      let changed = false;
+      const v = [0, 0, 0], e = [0, 0, 0];
+      for (let t = 0; t < nT; t++) {
+        v[0] = idx[t * 3]; v[1] = idx[t * 3 + 1]; v[2] = idx[t * 3 + 2];
+        e[0] = getMid(v[0], v[1]); e[1] = getMid(v[1], v[2]); e[2] = getMid(v[2], v[0]);
+        const c = col[t], n = (e[0] >= 0) + (e[1] >= 0) + (e[2] >= 0);
+        if (n === 0) { ni.push(v[0], v[1], v[2]); nc.push(c); continue; }
+        changed = true;
+        if (n === 3) {
+          ni.push(v[0], e[0], e[2], e[0], v[1], e[1], e[2], e[1], v[2], e[0], e[1], e[2]); nc.push(c, c, c, c);
+        } else if (n === 1) {
+          const i = e[0] >= 0 ? 0 : e[1] >= 0 ? 1 : 2;
+          const A = v[i], B = v[(i + 1) % 3], C = v[(i + 2) % 3], M = e[i];
+          ni.push(A, M, C, M, B, C); nc.push(c, c);
+        } else {
+          const j = e[0] < 0 ? 0 : e[1] < 0 ? 1 : 2;
+          const A = v[j], B = v[(j + 1) % 3], C = v[(j + 2) % 3], M1 = e[(j + 1) % 3], M2 = e[(j + 2) % 3];
+          ni.push(M1, C, M2, A, B, M1, A, M1, M2); nc.push(c, c, c);
+        }
+        if (ni.length > maxTris * 3) throw new Error('Too many triangles (over ' + (maxTris / 1e6).toFixed(1) + ' million). Use a bigger edge length.');
+      }
+      if (!changed) break;
+      idx = new Uint32Array(ni); col = new Uint8Array(nc);
+    }
+    return { pos: new Float32Array(pos), idx, col };
+  }
+
+  function buildTopo(mesh) {
+    const { pos, idx } = mesh, nT = idx.length / 3;
+    const nrm = new Float32Array(nT * 3), cen = new Float32Array(nT * 3), adj = new Int32Array(nT * 3).fill(-1);
+    const em = new Map();
+    for (let t = 0; t < nT; t++) {
+      const a = idx[t * 3] * 3, b = idx[t * 3 + 1] * 3, c = idx[t * 3 + 2] * 3;
+      const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2];
+      const vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const l = Math.hypot(nx, ny, nz) || 1;
+      nrm[t * 3] = nx / l; nrm[t * 3 + 1] = ny / l; nrm[t * 3 + 2] = nz / l;
+      cen[t * 3] = (pos[a] + pos[b] + pos[c]) / 3; cen[t * 3 + 1] = (pos[a + 1] + pos[b + 1] + pos[c + 1]) / 3; cen[t * 3 + 2] = (pos[a + 2] + pos[b + 2] + pos[c + 2]) / 3;
+      for (let k = 0; k < 3; k++) {
+        const p = idx[t * 3 + k], q = idx[t * 3 + (k + 1) % 3];
+        const key = p < q ? p * BIG + q : q * BIG + p;
+        const o = em.get(key);
+        if (o === undefined) em.set(key, t * 3 + k);
+        else if (o >= 0) { adj[t * 3 + k] = (o / 3) | 0; adj[o] = t; em.set(key, -1); }
+      }
+    }
+    return { nrm, cen, adj };
+  }
+
+  // PrusaSlicer / Orca TriangleSelector serialisation for an unsplit triangle
+  function encodePaint(c) {
+    if (c <= 0) return '';
+    if (c < 3) return (c << 2).toString(16).toUpperCase();
+    return (c - 3).toString(16).toUpperCase() + 'C';
+  }
+  function decodePaint(s) {
+    if (!s) return 0;
+    let p = s.length - 1, nib = 0, bit = 4;
+    const rb = () => { if (bit === 4) { nib = p >= 0 ? (parseInt(s[p--], 16) || 0) : 0; bit = 0; } return (nib >> (bit++)) & 1; };
+    const w = new Float64Array(17);
+    const rec = (d) => {
+      const split = rb() | (rb() << 1);
+      if (split) { rb(); rb(); if (d > 12) return; for (let i = 0; i <= split; i++) rec(d + 1); }
+      else {
+        let st = rb() | (rb() << 1);
+        if (st === 3) st = (rb() | (rb() << 1) | (rb() << 2) | (rb() << 3)) + 3;
+        w[Math.min(st, 16)] += Math.pow(0.25, d);
+      }
+    };
+    rec(0);
+    let best = 0;
+    for (let i = 1; i < 17; i++) if (w[i] > w[best]) best = i;
+    return best;
+  }
+
+  function fmt(x) { return String(Math.round(x * 1e5) / 1e5); }
+
+  function buildModelXML(mesh, attr) {
+    const { pos, idx, col } = mesh, out = [];
+    out.push('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06">\n<metadata name="Application">STL Painter</metadata>\n<resources>\n<object id="1" type="model">\n<mesh>\n<vertices>\n');
+    let buf = [];
+    for (let i = 0; i < pos.length; i += 3) {
+      buf.push('<vertex x="' + fmt(pos[i]) + '" y="' + fmt(pos[i + 1]) + '" z="' + fmt(pos[i + 2]) + '"/>\n');
+      if (buf.length > 20000) { out.push(buf.join('')); buf = []; }
+    }
+    out.push(buf.join('')); buf = [];
+    out.push('</vertices>\n<triangles>\n');
+    const codes = [];
+    for (let c = 0; c < 16; c++) codes[c] = encodePaint(c);
+    for (let t = 0; t < idx.length / 3; t++) {
+      const c = col[t] || 1;
+      buf.push('<triangle v1="' + idx[t * 3] + '" v2="' + idx[t * 3 + 1] + '" v3="' + idx[t * 3 + 2] + '" ' + attr + '="' + codes[c] + '"/>\n');
+      if (buf.length > 20000) { out.push(buf.join('')); buf = []; }
+    }
+    out.push(buf.join(''));
+    out.push('</triangles>\n</mesh>\n</object>\n</resources>\n<build>\n<item objectid="1"/>\n</build>\n</model>\n');
+    return out.join('');
+  }
+
+  const CT = '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="png" ContentType="image/png"/></Types>\n';
+  const RELS = '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>\n';
+
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+
+  async function deflateRaw(u8) {
+    if (typeof CompressionStream === 'undefined') return null;
+    try {
+      const cs = new CompressionStream('deflate-raw');
+      const out = new Response(new Blob([u8]).stream().pipeThrough(cs)).arrayBuffer();
+      return new Uint8Array(await out);
+    } catch (e) { return null; }
+  }
+  async function inflateRaw(u8) {
+    const ds = new DecompressionStream('deflate-raw');
+    return new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(ds)).arrayBuffer());
+  }
+
+  async function zip(files) {
+    const enc = new TextEncoder(), chunks = [], central = [];
+    let off = 0;
+    for (const f of files) {
+      const name = enc.encode(f.name), raw = typeof f.data === 'string' ? enc.encode(f.data) : f.data;
+      const crc = crc32(raw);
+      let data = await deflateRaw(raw), method = 8;
+      if (!data || data.length >= raw.length) { data = raw; method = 0; }
+      const h = new DataView(new ArrayBuffer(30));
+      h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0, true); h.setUint16(8, method, true);
+      h.setUint16(10, 0, true); h.setUint16(12, 0x21, true); h.setUint32(14, crc, true); h.setUint32(18, data.length, true);
+      h.setUint32(22, raw.length, true); h.setUint16(26, name.length, true); h.setUint16(28, 0, true);
+      const c = new DataView(new ArrayBuffer(46));
+      c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0, true); c.setUint16(10, method, true);
+      c.setUint16(12, 0, true); c.setUint16(14, 0x21, true); c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, raw.length, true);
+      c.setUint16(28, name.length, true); c.setUint32(42, off, true);
+      chunks.push(new Uint8Array(h.buffer), name, data);
+      central.push(new Uint8Array(c.buffer), name);
+      off += 30 + name.length + data.length;
+    }
+    let cdSize = 0; for (const c of central) cdSize += c.length;
+    const e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+    e.setUint32(12, cdSize, true); e.setUint32(16, off, true);
+    return new Blob([...chunks, ...central, new Uint8Array(e.buffer)], { type: 'application/octet-stream' });
+  }
+
+  async function build3MF(mesh, attr) {
+    return zip([
+      { name: '[Content_Types].xml', data: CT },
+      { name: '_rels/.rels', data: RELS },
+      { name: '3D/3dmodel.model', data: buildModelXML(mesh, attr) }
+    ]);
+  }
+
+  async function unzip(buf) {
+    const dv = new DataView(buf), u8 = new Uint8Array(buf);
+    let eo = -1;
+    for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 70000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eo = i; break; }
+    if (eo < 0) throw new Error('Not a valid 3MF (zip) file');
+    const count = dv.getUint16(eo + 10, true);
+    let p = dv.getUint32(eo + 16, true);
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) break;
+      const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+      const nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true);
+      const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nlen));
+      const start = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
+      out.push({ name, method, data: u8.subarray(start, start + csize) });
+      p += 46 + nlen + xlen + clen;
+    }
+    return out;
+  }
+
+  async function read3MF(buf) {
+    const entries = await unzip(buf);
+    const soup = [], cols = [];
+    let found = false;
+    for (const e of entries) {
+      if (!/\.model$/i.test(e.name)) continue;
+      const raw = e.method === 8 ? await inflateRaw(e.data) : e.data;
+      const xml = new TextDecoder().decode(raw);
+      const meshes = xml.split(/<mesh[\s>]/).slice(1);
+      for (const m0 of meshes) {
+        const m = m0.split('</mesh>')[0];
+        const vs = [];
+        const vre = /<vertex\b([^>]*)>/g; let mm;
+        while ((mm = vre.exec(m))) {
+          const a = mm[1];
+          vs.push(+(/\bx="([^"]*)"/.exec(a) || [0, 0])[1], +(/\by="([^"]*)"/.exec(a) || [0, 0])[1], +(/\bz="([^"]*)"/.exec(a) || [0, 0])[1]);
+        }
+        const tre = /<triangle\b([^>]*)>/g;
+        while ((mm = tre.exec(m))) {
+          const a = mm[1];
+          const i1 = +/\bv1="(\d+)"/.exec(a)[1], i2 = +/\bv2="(\d+)"/.exec(a)[1], i3 = +/\bv3="(\d+)"/.exec(a)[1];
+          for (const i of [i1, i2, i3]) soup.push(vs[i * 3], vs[i * 3 + 1], vs[i * 3 + 2]);
+          const pc = /\bpaint_color="([^"]*)"/.exec(a) || /mmu_segmentation="([^"]*)"/.exec(a);
+          let c = pc ? decodePaint(pc[1]) : 0;
+          if (c < 1) c = 1; if (c > 4) c = 4;
+          cols.push(c);
+          found = true;
+        }
+      }
+    }
+    if (!found) throw new Error('No mesh found in this 3MF');
+    return weld(new Float32Array(soup), new Uint8Array(cols));
+  }
+
+  return { parseSTL, weld, refine, buildTopo, encodePaint, decodePaint, buildModelXML, build3MF, read3MF, unzip };
+})();
+if (typeof module !== 'undefined') module.exports = Core;
+</script>
+
+<script>
+{
+/* ---------- App ---------- */
+const $ = (id) => document.getElementById(id);
+const canvas = $('gl');
+const gl = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: false });
+const S = {
+  mesh: null, topo: null, nT: 0, name: 'model', color: 2, tool: 'round', size: 2, ref: 1,
+  mode: 'paint', fingerPaints: true, penSeen: false, pressure: false,
+  pal: [[0, 0, 0], [0.9, 0.9, 0.9], [0.85, 0.22, 0.22], [0.2, 0.45, 0.85], [0.95, 0.76, 0.15]],
+  palHex: ['#000000', '#e6e6e6', '#d93838', '#3373d9', '#f2c226'],
+  undo: [], redo: [], diag: 100, sizeMin: 0.1, sizeMax: 30, refMin: 0.1, refMax: 30, dirty: false
+};
+const cam = { target: [0, 0, 0], dist: 200, yaw: -Math.PI / 4, pitch: 0.5, fov: 40 * Math.PI / 180, eye: [0, 0, 0], f: [0, 0, 0], r: [0, 0, 0], u: [0, 0, 0], V: new Float32Array(16), P: new Float32Array(16) };
+
+function toast(msg, ms = 2600) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', ms); }
+function busy(on) { $('busy').style.display = on ? 'flex' : 'none'; }
+
+if (!gl) { $('empty').querySelector('p').textContent = 'This browser does not support WebGL2, so the 3D view cannot run. Try Chrome.'; }
+
+/* --- shaders --- */
+function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+function prog(vs, fs) { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.bindAttribLocation(p, 0, 'aPos'); gl.bindAttribLocation(p, 1, 'aCol'); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p; }
+let P1, P2, vao, posBuf, colBuf, fbo, fboTex, fboDepth, fboW = 0, fboH = 0;
+let colArr = null, dMin = Infinity, dMax = -1, idDirty = true, needDraw = true;
+if (gl) {
+  P1 = prog(`#version 300 es
+  layout(location=0) in vec3 aPos; layout(location=1) in float aCol;
+  uniform mat4 uP, uV; uniform vec3 uPal[5];
+  out vec3 vPos; flat out vec3 vCol;
+  void main(){ vec4 p=uV*vec4(aPos,1.0); vPos=p.xyz; vCol=uPal[int(aCol+0.5)]; gl_Position=uP*p; }`,
+  `#version 300 es
+  precision highp float;
+  in vec3 vPos; flat in vec3 vCol; out vec4 o;
+  void main(){
+    vec3 n=normalize(cross(dFdx(vPos),dFdy(vPos))); vec3 v=normalize(-vPos);
+    if(dot(n,v)<0.0) n=-n;
+    vec3 l=normalize(v+vec3(0.35,0.55,0.0));
+    float d=max(dot(n,l),0.0); float s=pow(max(dot(n,normalize(l+v)),0.0),48.0)*0.12;
+    vec3 c=vCol*(0.28+0.72*d)+s; if(!gl_FrontFacing) c*=0.55;
+    o=vec4(c,1.0);
+  }`);
+  P2 = prog(`#version 300 es
+  layout(location=0) in vec3 aPos; uniform mat4 uP, uV; flat out highp int vId;
+  void main(){ vId=gl_VertexID/3; gl_Position=uP*uV*vec4(aPos,1.0); }`,
+  `#version 300 es
+  precision highp float; precision highp int;
+  flat in highp int vId; out vec4 o;
+  void main(){ int i=vId+1; o=vec4(float(i&255),float((i>>8)&255),float((i>>16)&255),255.0)/255.0; }`);
+}
+
+/* --- camera --- */
+function updCam() {
+  const cp = Math.cos(cam.pitch), t = cam.target;
+  cam.eye = [t[0] + cam.dist * cp * Math.cos(cam.yaw), t[1] + cam.dist * cp * Math.sin(cam.yaw), t[2] + cam.dist * Math.sin(cam.pitch)];
+  const f = norm(sub(t, cam.eye)); let r = norm(cross(f, [0, 0, 1])); if (!isFinite(r[0])) r = [1, 0, 0];
+  const u = cross(r, f); cam.f = f; cam.r = r; cam.u = u;
+  const e = cam.eye, V = cam.V;
+  V.set([r[0], u[0], -f[0], 0, r[1], u[1], -f[1], 0, r[2], u[2], -f[2], 0, -dot(r, e), -dot(u, e), dot(f, e), 1]);
+  const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight), near = Math.max(cam.dist * 0.01, 0.01), far = cam.dist * 4 + S.diag * 4;
+  const ft = 1 / Math.tan(cam.fov / 2), nf = 1 / (near - far);
+  cam.P.set([ft / aspect, 0, 0, 0, 0, ft, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+  idDirty = true; needDraw = true;
+}
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]); return [a[0] / l, a[1] / l, a[2] / l]; };
+
+function fit() {
+  if (!S.mesh) return;
+  const p = S.mesh.pos; let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+  for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) { if (p[i + k] < mn[k]) mn[k] = p[i + k]; if (p[i + k] > mx[k]) mx[k] = p[i + k]; }
+  S.bbox = [mn, mx];
+  cam.target = [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, (mn[2] + mx[2]) / 2];
+  S.diag = Math.hypot(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) || 1;
+  cam.dist = S.diag / 2 / Math.tan(cam.fov / 2) * 1.15;
+  updCam();
+}
+
+/* --- GPU buffers --- */
+function uploadMesh() {
+  const { pos, idx, col } = S.mesh, nT = idx.length / 3;
+  const P = new Float32Array(nT * 9); colArr = new Uint8Array(nT * 3);
+  for (let t = 0; t < nT; t++) for (let k = 0; k < 3; k++) {
+    const v = idx[t * 3 + k] * 3; P[t * 9 + k * 3] = pos[v]; P[t * 9 + k * 3 + 1] = pos[v + 1]; P[t * 9 + k * 3 + 2] = pos[v + 2];
+    colArr[t * 3 + k] = col[t];
+  }
+  if (!vao) { vao = gl.createVertexArray(); posBuf = gl.createBuffer(); colBuf = gl.createBuffer(); }
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, posBuf); gl.bufferData(gl.ARRAY_BUFFER, P, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, colBuf); gl.bufferData(gl.ARRAY_BUFFER, colArr, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.UNSIGNED_BYTE, false, 0, 0);
+  gl.bindVertexArray(null);
+  dMin = Infinity; dMax = -1; idDirty = true; needDraw = true;
+}
+
+function ensureFBO() {
+  const w = canvas.width, h = canvas.height;
+  if (fbo && w === fboW && h === fboH) return;
+  if (fbo) { gl.deleteFramebuffer(fbo); gl.deleteTexture(fboTex); gl.deleteRenderbuffer(fboDepth); }
+  fbo = gl.createFramebuffer(); fboTex = gl.createTexture(); fboDepth = gl.createRenderbuffer();
+  gl.bindTexture(gl.TEXTURE_2D, fboTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, fboDepth); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fboTex, 0);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, fboDepth);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  fboW = w; fboH = h; idDirty = true;
+}
+
+function renderIds() {
+  ensureFBO();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+  gl.useProgram(P2);
+  gl.uniformMatrix4fv(gl.getUniformLocation(P2, 'uP'), false, cam.P);
+  gl.uniformMatrix4fv(gl.getUniformLocation(P2, 'uV'), false, cam.V);
+  gl.bindVertexArray(vao); gl.drawArrays(gl.TRIANGLES, 0, S.nT * 3); gl.bindVertexArray(null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  idDirty = false;
+}
+
+const px = new Uint8Array(4);
+function pick(x, y) {
+  if (!S.mesh) return -1;
+  if (idDirty) renderIds();
+  const dpr = canvas.width / canvas.clientWidth;
+  const X = Math.floor(x * dpr), Y = canvas.height - 1 - Math.floor(y * dpr);
+  if (X < 0 || Y < 0 || X >= canvas.width || Y >= canvas.height) return -1;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.readPixels(X, Y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  if (px[3] === 0) return -1;
+  return (px[0] | (px[1] << 8) | (px[2] << 16)) - 1;
+}
+
+function rayDir(x, y) {
+  const w = canvas.clientWidth, h = canvas.clientHeight, th = Math.tan(cam.fov / 2);
+  const nx = (x / w) * 2 - 1, ny = 1 - (y / h) * 2;
+  return norm([cam.f[0] + cam.r[0] * nx * th * w / h + cam.u[0] * ny * th, cam.f[1] + cam.r[1] * nx * th * w / h + cam.u[1] * ny * th, cam.f[2] + cam.r[2] * nx * th * w / h + cam.u[2] * ny * th]);
+}
+function hitPoint(t, x, y) {
+  const d = rayDir(x, y), { pos, idx } = S.mesh, n = S.topo.nrm;
+  const a = idx[t * 3] * 3, N = [n[t * 3], n[t * 3 + 1], n[t * 3 + 2]];
+  const den = dot(N, d);
+  if (Math.abs(den) > 1e-9) {
+    const s = dot(N, sub([pos[a], pos[a + 1], pos[a + 2]], cam.eye)) / den;
+    if (s > 0) return [cam.eye[0] + d[0] * s, cam.eye[1] + d[1] * s, cam.eye[2] + d[2] * s];
+  }
+  const c = S.topo.cen; return [c[t * 3], c[t * 3 + 1], c[t * 3 + 2]];
+}
+
+function draw() {
+  needDraw = false;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0.086, 0.094, 0.114, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  if (!S.mesh) return;
+  if (dMax >= 0) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, colBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, dMin * 3, colArr, dMin * 3, (dMax - dMin + 1) * 3);
+    dMin = Infinity; dMax = -1;
+  }
+  gl.enable(gl.DEPTH_TEST);
+  gl.useProgram(P1);
+  gl.uniformMatrix4fv(gl.getUniformLocation(P1, 'uP'), false, cam.P);
+  gl.uniformMatrix4fv(gl.getUniformLocation(P1, 'uV'), false, cam.V);
+  gl.uniform3fv(gl.getUniformLocation(P1, 'uPal'), new Float32Array(S.pal.flat()));
+  gl.bindVertexArray(vao); gl.drawArrays(gl.TRIANGLES, 0, S.nT * 3); gl.bindVertexArray(null);
+}
+function loop() { if (needDraw && gl) draw(); requestAnimationFrame(loop); }
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr)); canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr));
+  if (gl) updCam();
+}
+window.addEventListener('resize', resize);
+
+/* --- painting --- */
+let stroke = null, stamp = null, strokeId = 0, visit = null, visitId = 0;
+function setTri(t, c) {
+  const col = S.mesh.col;
+  if (col[t] === c) return;
+  if (stamp[t] !== strokeId) { stamp[t] = strokeId; stroke.idx.push(t); stroke.old.push(col[t]); }
+  col[t] = c; colArr[t * 3] = colArr[t * 3 + 1] = colArr[t * 3 + 2] = c;
+  if (t < dMin) dMin = t; if (t > dMax) dMax = t;
+}
+function beginStroke() { strokeId++; if (strokeId > 2e9) { stamp.fill(0); strokeId = 1; } stroke = { idx: [], old: [] }; }
+function endStroke() {
+  if (!stroke) return;
+  if (stroke.idx.length) {
+    const idx = Int32Array.from(stroke.idx), old = Uint8Array.from(stroke.old), nw = new Uint8Array(idx.length);
+    for (let i = 0; i < idx.length; i++) nw[i] = S.mesh.col[idx[i]];
+    S.undo.push({ idx, old, nw }); if (S.undo.length > 60) S.undo.shift(); S.redo = []; S.dirty = true;
+    scheduleSave();
+  }
+  stroke = null; updUndo(); needDraw = true;
+}
+function cancelStroke() {
+  if (!stroke) return;
+  for (let i = stroke.idx.length - 1; i >= 0; i--) { const t = stroke.idx[i], c = stroke.old[i]; S.mesh.col[t] = c; colArr[t * 3] = colArr[t * 3 + 1] = colArr[t * 3 + 2] = c; if (t < dMin) dMin = t; if (t > dMax) dMax = t; }
+  stroke = null; needDraw = true;
+}
+function applyEntry(e, useOld) {
+  const vals = useOld ? e.old : e.nw;
+  for (let i = 0; i < e.idx.length; i++) { const t = e.idx[i], c = vals[i]; S.mesh.col[t] = c; colArr[t * 3] = colArr[t * 3 + 1] = colArr[t * 3 + 2] = c; if (t < dMin) dMin = t; if (t > dMax) dMax = t; }
+  needDraw = true;
+}
+function undo() { const e = S.undo.pop(); if (!e) return; applyEntry(e, true); S.redo.push(e); updUndo(); scheduleSave(); }
+function redo() { const e = S.redo.pop(); if (!e) return; applyEntry(e, false); S.undo.push(e); updUndo(); scheduleSave(); }
+
+/* --- autosave (IndexedDB, on this device only) --- */
+const Store = {
+  db: null,
+  open() {
+    if (this.db) return Promise.resolve(this.db);
+    return new Promise((res, rej) => {
+      let r; try { r = indexedDB.open('stlpainter', 1); } catch (e) { return rej(e); }
+      r.onupgradeneeded = () => r.result.createObjectStore('s');
+      r.onsuccess = () => { this.db = r.result; res(r.result); };
+      r.onerror = () => rej(r.error);
+    });
+  },
+  async put(key, v) { const db = await this.open(); return new Promise((res, rej) => { const tx = db.transaction('s', 'readwrite'); tx.objectStore('s').put(v, key); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); }); },
+  async get(key) { const db = await this.open(); return new Promise((res, rej) => { const tx = db.transaction('s', 'readonly'); const q = tx.objectStore('s').get(key); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); }
+};
+let saveTimer = 0, saveOK = true;
+function saveGeom() {
+  if (!S.mesh) return;
+  Store.put('geom', { name: S.name, pos: S.mesh.pos, idx: S.mesh.idx, time: Date.now() }).then(saveCols).catch(saveFail);
+}
+function saveCols() {
+  clearTimeout(saveTimer); saveTimer = 0;
+  if (!S.mesh) return Promise.resolve();
+  return Store.put('col', { col: S.mesh.col.slice(), nT: S.nT, time: Date.now() }).then(() => { saveOK = true; info(); }).catch(saveFail);
+}
+function saveFail(e) { if (saveOK) toast('Autosave is not available in this browser view, so export regularly', 5000); saveOK = false; info(); }
+function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveCols, 700); }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && saveTimer) saveCols(); });
+window.addEventListener('pagehide', () => { if (saveTimer) saveCols(); });
+async function checkResume() {
+  try {
+    const g = await Store.get('geom'), c = await Store.get('col');
+    if (!g || !g.idx || S.mesh) return;
+    const b = $('bResume');
+    b.textContent = 'Resume ' + g.name + ' (' + new Date((c && c.time) || g.time).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) + ')';
+    b.style.display = 'inline-flex';
+    b.onclick = () => {
+      const nT = g.idx.length / 3;
+      const col = c && c.nT === nT ? c.col : new Uint8Array(nT).fill(1);
+      S.name = g.name; setMesh({ pos: g.pos, idx: g.idx, col }); S.dirty = false;
+      toast('Resumed ' + g.name);
+    };
+  } catch (e) {}
+}
+function updUndo() { $('bUndo').disabled = !S.undo.length; $('bRedo').disabled = !S.redo.length; }
+
+function brushAt(seed, p, pressure) {
+  const { cen, nrm, adj } = S.topo, e = cam.eye, f = cam.f, R = cam.r, U = cam.u;
+  let r = S.size / 2; if (S.pressure && pressure > 0) r *= 0.25 + 0.75 * pressure;
+  const r2 = r * r, sq = S.tool === 'square', c = S.color;
+  const inside = (t) => {
+    const dx = cen[t * 3] - p[0], dy = cen[t * 3 + 1] - p[1], dz = cen[t * 3 + 2] - p[2];
+    if (!sq) return dx * dx + dy * dy + dz * dz <= r2;
+    return Math.abs(dx * R[0] + dy * R[1] + dz * R[2]) <= r && Math.abs(dx * U[0] + dy * U[1] + dz * U[2]) <= r && Math.abs(dx * f[0] + dy * f[1] + dz * f[2]) <= r * 1.5;
+  };
+  const facing = (t) => (e[0] - cen[t * 3]) * nrm[t * 3] + (e[1] - cen[t * 3 + 1]) * nrm[t * 3 + 1] + (e[2] - cen[t * 3 + 2]) * nrm[t * 3 + 2] > 0;
+  visitId++; if (visitId > 2e9) { visit.fill(0); visitId = 1; }
+  const q = [seed]; visit[seed] = visitId; setTri(seed, c);
+  while (q.length) {
+    const t = q.pop();
+    for (let k = 0; k < 3; k++) {
+      const nb = adj[t * 3 + k];
+      if (nb < 0 || visit[nb] === visitId) continue;
+      visit[nb] = visitId;
+      if (inside(nb) && facing(nb)) { setTri(nb, c); q.push(nb); }
+    }
+  }
+  return r;
+}
+function fillAt(seed) {
+  const { nrm, adj } = S.topo, col = S.mesh.col, sc = col[seed];
+  if (sc === S.color) { toast('That area is already this colour'); return; }
+  const cosT = Math.cos(+$('rAng').value * Math.PI / 180 + 1e-6);
+  beginStroke();
+  visitId++;
+  const q = [seed]; visit[seed] = visitId;
+  while (q.length) {
+    const t = q.pop(); setTri(t, S.color);
+    for (let k = 0; k < 3; k++) {
+      const nb = adj[t * 3 + k];
+      if (nb < 0 || visit[nb] === visitId || col[nb] !== sc) continue;
+      if (nrm[t * 3] * nrm[nb * 3] + nrm[t * 3 + 1] * nrm[nb * 3 + 1] + nrm[t * 3 + 2] * nrm[nb * 3 + 2] < cosT) continue;
+      visit[nb] = visitId; q.push(nb);
+    }
+  }
+  endStroke();
+}
+function fillAll() {
+  if (!S.mesh) return;
+  beginStroke(); for (let t = 0; t < S.nT; t++) setTri(t, S.color); endStroke();
+}
+
+let lastPt = null, lastPx = 12;
+function paintAt(x, y, pressure) {
+  const t = pick(x, y); if (t < 0) return;
+  const p = hitPoint(t, x, y);
+  const r = brushAt(t, p, pressure);
+  const depth = dot(sub(p, cam.eye), cam.f);
+  lastPx = r / (depth * Math.tan(cam.fov / 2)) * (canvas.clientHeight / 2);
+  needDraw = true;
+}
+function paintMove(x, y, pressure) {
+  if (!lastPt) { paintAt(x, y, pressure); lastPt = [x, y]; return; }
+  const dx = x - lastPt[0], dy = y - lastPt[1], d = Math.hypot(dx, dy), step = Math.max(1.5, lastPx * 0.35);
+  if (d < step) return;
+  const n = Math.ceil(d / step);
+  for (let i = 1; i <= n; i++) paintAt(lastPt[0] + dx * i / n, lastPt[1] + dy * i / n, pressure);
+  lastPt = [x, y];
+}
+
+/* --- brush cursor --- */
+const cur = $('cursor');
+function showCursor(x, y) {
+  if (!S.mesh || S.tool === 'fill' || S.mode !== 'paint' && !S.penSeen) { cur.style.display = 'none'; return; }
+  const t = pick(x, y);
+  let d = cam.dist;
+  if (t >= 0) d = dot(sub(hitPoint(t, x, y), cam.eye), cam.f);
+  const rp = (S.size / 2) / (d * Math.tan(cam.fov / 2)) * (canvas.clientHeight / 2);
+  const s = Math.max(4, rp * 2);
+  cur.style.display = 'block'; cur.style.left = x + 'px'; cur.style.top = y + 'px';
+  cur.style.width = s + 'px'; cur.style.height = s + 'px'; cur.style.borderRadius = S.tool === 'round' ? '50%' : '2px';
+  cur.style.opacity = t >= 0 ? 1 : 0.35;
+}
+
+/* --- input --- */
+const ptrs = new Map();
+let G = null; // gesture
+function multiState() {
+  const a = [...ptrs.values()].filter(p => p.type === 'touch');
+  if (a.length < 2) return null;
+  let cx = 0, cy = 0; for (const p of a) { cx += p.x; cy += p.y; } cx /= a.length; cy /= a.length;
+  const dist = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+  return { n: a.length, cx, cy, dist };
+}
+function orbit(dx, dy) { cam.yaw -= dx * 0.008; cam.pitch = Math.max(-1.55, Math.min(1.55, cam.pitch + dy * 0.008)); updCam(); }
+function pan(dx, dy) { const k = 2 * cam.dist * Math.tan(cam.fov / 2) / canvas.clientHeight; for (let i = 0; i < 3; i++) cam.target[i] += (-cam.r[i] * dx + cam.u[i] * dy) * k; updCam(); }
+function zoom(f) { cam.dist = Math.max(S.diag * 0.02, Math.min(S.diag * 20, cam.dist * f)); updCam(); }
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (!S.mesh) return;
+  canvas.setPointerCapture(e.pointerId);
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+  if (e.pointerType === 'pen' && !S.penSeen) {
+    S.penSeen = true; S.fingerPaints = false; $('cFinger').checked = false;
+    toast('S Pen detected: the pen paints, a finger rotates, pinch zooms');
+  }
+  const x = e.clientX, y = e.clientY;
+  if (e.pointerType === 'touch' && ptrs.size >= 2) {
+    if (G && G.kind === 'paint' && G.type === 'pen') { ptrs.delete(e.pointerId); return; } // palm while pen painting
+    if (G && G.kind === 'paint') cancelStroke();
+    G = { kind: 'multi', prev: multiState() }; cur.style.display = 'none'; return;
+  }
+  if (G) return;
+  let kind;
+  if (e.pointerType === 'mouse') kind = e.button === 0 ? (S.mode === 'paint' ? 'paint' : 'orbit') : e.button === 1 || (e.button === 2 && e.shiftKey) ? 'pan' : 'orbit';
+  else if (e.pointerType === 'pen') kind = (e.buttons & 2) || (e.buttons & 32) ? 'orbit' : 'paint';
+  else kind = S.mode === 'paint' && S.fingerPaints ? 'paint' : 'orbit';
+  G = { kind, id: e.pointerId, type: e.pointerType, x, y };
+  if (kind === 'paint') {
+    if (S.tool === 'fill') { const t = pick(x, y); if (t >= 0) fillAt(t); G = { kind: 'none', id: e.pointerId }; return; }
+    beginStroke(); lastPt = null; paintMove(x, y, e.pressure); showCursor(x, y);
+  }
+});
+canvas.addEventListener('pointermove', (e) => {
+  const p = ptrs.get(e.pointerId);
+  const x = e.clientX, y = e.clientY;
+  if (!p) { if (!G && (e.pointerType === 'mouse' || e.pointerType === 'pen')) showCursor(x, y); return; }
+  p.x = x; p.y = y;
+  if (!G) return;
+  if (G.kind === 'multi') {
+    const m = multiState(); if (!m) return;
+    const pv = G.prev;
+    if (pv && pv.n === m.n) {
+      if (m.n === 2) { orbit(m.cx - pv.cx, m.cy - pv.cy); if (pv.dist > 10 && m.dist > 10) zoom(pv.dist / m.dist); }
+      else pan(m.cx - pv.cx, m.cy - pv.cy);
+    }
+    G.prev = m; return;
+  }
+  if (e.pointerId !== G.id) return;
+  if (G.kind === 'paint') {
+    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    for (const ev of (evs.length ? evs : [e])) paintMove(ev.clientX, ev.clientY, ev.pressure);
+    showCursor(x, y);
+  } else if (G.kind === 'orbit') { orbit(x - G.x, y - G.y); G.x = x; G.y = y; }
+  else if (G.kind === 'pan') { pan(x - G.x, y - G.y); G.x = x; G.y = y; }
+});
+function up(e) {
+  if (!ptrs.has(e.pointerId)) return;
+  ptrs.delete(e.pointerId);
+  if (!G) return;
+  if (G.kind === 'multi') { if (![...ptrs.values()].some(p => p.type === 'touch')) G = null; else G.prev = multiState(); return; }
+  if (e.pointerId === G.id) {
+    if (G.kind === 'paint') endStroke();
+    G = null;
+    if (e.pointerType === 'touch') cur.style.display = 'none';
+  }
+}
+canvas.addEventListener('pointerup', up);
+canvas.addEventListener('pointercancel', up);
+canvas.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch' && !G) cur.style.display = 'none'; });
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (S.mesh) zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
+
+/* --- UI --- */
+const logMap = (v, a, b) => a * Math.pow(b / a, v / 1000);
+const logInv = (x, a, b) => Math.round(1000 * Math.log(x / a) / Math.log(b / a));
+const mm = (x) => x >= 10 ? x.toFixed(0) + ' mm' : x >= 1 ? x.toFixed(1) + ' mm' : x.toFixed(2) + ' mm';
+function updSize() { S.size = logMap(+$('rSize').value, S.sizeMin, S.sizeMax); $('vSize').textContent = mm(S.size); }
+function updRef() { S.ref = logMap(+$('rRef').value, S.refMin, S.refMax); $('vRef').textContent = '≤ ' + mm(S.ref) + ' edges'; }
+$('rSize').oninput = updSize; $('rRef').oninput = updRef;
+$('rAng').oninput = () => $('vAng').textContent = $('rAng').value + '°'; $('rAng').oninput();
+$('cPress').onchange = () => S.pressure = $('cPress').checked;
+$('cFinger').onchange = () => S.fingerPaints = $('cFinger').checked;
+
+document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => {
+  S.tool = b.dataset.tool;
+  document.querySelectorAll('[data-tool]').forEach(x => x.classList.toggle('on', x === b));
+  $('sizeBox').style.display = S.tool === 'fill' ? 'none' : ''; $('angBox').style.display = S.tool === 'fill' ? '' : 'none';
+});
+function hex2rgb(h) { return [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255]; }
+function buildSwatches() {
+  const sw = $('sw'); sw.innerHTML = '';
+  for (let i = 1; i <= 4; i++) {
+    const d = document.createElement('div'); d.className = 'c' + (i === S.color ? ' sel' : ''); d.style.background = S.palHex[i]; d.textContent = i;
+    const inp = document.createElement('input'); inp.type = 'color'; inp.value = S.palHex[i];
+    inp.onclick = (ev) => ev.stopPropagation();
+    inp.oninput = () => { S.palHex[i] = inp.value; S.pal[i] = hex2rgb(inp.value); d.style.background = inp.value; needDraw = true; saveSettings(); };
+    d.appendChild(inp);
+    d.onclick = () => selColor(i);
+    sw.appendChild(d);
+  }
+}
+function selColor(i) { S.color = i; [...$('sw').children].forEach((c, k) => c.classList.toggle('sel', k + 1 === i)); }
+$('bFillAll').onclick = fillAll;
+$('bUndo').onclick = undo; $('bRedo').onclick = redo;
+$('bFit').onclick = fit;
+$('bPanel').onclick = () => $('side').classList.toggle('hide');
+$('bMode').onclick = () => { S.mode = S.mode === 'paint' ? 'view' : 'paint'; const b = $('bMode'); b.classList.toggle('on', S.mode === 'paint'); b.textContent = S.mode === 'paint' ? '✎ Paint' : '✋ View'; };
+$('bHelp').onclick = () => $('help').style.display = 'flex';
+$('bHelpX').onclick = $('help').onclick = (e) => { if (e.target === $('help') || e.target === $('bHelpX')) $('help').style.display = 'none'; };
+$('sFmt').onchange = saveSettings;
+
+function saveSettings() { try { localStorage.setItem('stlpaint', JSON.stringify({ pal: S.palHex, fmt: $('sFmt').value })); } catch (e) {} }
+try { const s = JSON.parse(localStorage.getItem('stlpaint') || 'null'); if (s) { if (s.pal) { S.palHex = s.pal; S.pal = s.pal.map((h, i) => i ? hex2rgb(h) : [0, 0, 0]); } if (s.fmt) $('sFmt').value = s.fmt; } } catch (e) {}
+
+document.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+  else if (/^[1-4]$/.test(e.key)) selColor(+e.key);
+  else if (e.key === '[') { $('rSize').value = +$('rSize').value - 40; updSize(); }
+  else if (e.key === ']') { $('rSize').value = +$('rSize').value + 40; updSize(); }
+});
+
+function info() {
+  if (!S.mesh) { $('info').textContent = ''; return; }
+  const [mn, mx] = S.bbox;
+  $('info').textContent = S.nT.toLocaleString() + ' triangles · ' + (mx[0] - mn[0]).toFixed(1) + ' × ' + (mx[1] - mn[1]).toFixed(1) + ' × ' + (mx[2] - mn[2]).toFixed(1) + ' mm' + (saveOK ? ' · autosaved' : ' · not autosaving');
+}
+
+function setMesh(mesh, keepView) {
+  S.mesh = mesh; S.topo = Core.buildTopo(mesh); S.nT = mesh.idx.length / 3;
+  stamp = new Int32Array(S.nT); visit = new Int32Array(S.nT); strokeId = 0; visitId = 0;
+  S.undo = []; S.redo = []; updUndo();
+  uploadMesh();
+  if (!keepView) {
+    fit();
+    S.sizeMin = Math.max(0.05, S.diag / 1000); S.sizeMax = S.diag / 3;
+    S.refMin = Math.max(0.05, S.diag / 2000); S.refMax = S.diag / 5;
+    $('rSize').value = logInv(Math.max(S.sizeMin, S.diag / 25), S.sizeMin, S.sizeMax); updSize();
+    $('rRef').value = logInv(Math.max(S.refMin, S.diag / 120), S.refMin, S.refMax); updRef();
+  }
+  $('empty').style.display = 'none';
+  info();
+}
+
+async function openFile(file) {
+  if (!file) return;
+  busy(true);
+  await new Promise(r => setTimeout(r, 30));
+  try {
+    const buf = await file.arrayBuffer();
+    let mesh;
+    if (/\.3mf$/i.test(file.name) || new Uint8Array(buf, 0, 2).join() === '80,75') mesh = await Core.read3MF(buf);
+    else mesh = Core.weld(Core.parseSTL(buf));
+    if (!mesh.idx.length) throw new Error('The model has no usable triangles');
+    S.name = file.name.replace(/\.(stl|3mf)$/i, '').replace(/_painted$/, '');
+    setMesh(mesh); S.dirty = false; saveGeom();
+    toast('Loaded ' + file.name);
+  } catch (err) { toast('Could not open: ' + err.message, 5000); }
+  busy(false);
+}
+document.querySelectorAll('.fileIn').forEach(i => i.onchange = () => { openFile(i.files[0]); i.value = ''; });
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => { e.preventDefault(); openFile(e.dataTransfer.files[0]); });
+
+$('bRefine').onclick = async () => {
+  if (!S.mesh) return;
+  busy(true); await new Promise(r => setTimeout(r, 30));
+  try {
+    const before = S.nT;
+    const m = Core.refine(S.mesh, S.ref, 3e6);
+    setMesh(m, true); info(); saveGeom();
+    toast(before === S.nT ? 'No triangles were longer than ' + mm(S.ref) : 'Split: ' + before.toLocaleString() + ' → ' + S.nT.toLocaleString() + ' triangles');
+  } catch (err) { toast(err.message, 5000); }
+  busy(false);
+};
+
+let dl = null;
+if (window.claude && window.claude.use) window.claude.use('downloads').then(d => dl = d).catch(() => {});
+$('bExport').onclick = async () => {
+  if (!S.mesh) { toast('Open a model first'); return; }
+  busy(true); await new Promise(r => setTimeout(r, 30));
+  let blob;
+  try { blob = await Core.build3MF(S.mesh, $('sFmt').value); } catch (err) { busy(false); toast('Export failed: ' + err.message, 5000); return; }
+  busy(false);
+  const fname = S.name + '_painted.3mf';
+  if (dl) {
+    try { await dl.save({ filename: fname, data: blob }); S.dirty = false; toast('Saved ' + fname); return; }
+    catch (err) {
+      if (err && err.code === 'rejected_extension') {
+        try { await dl.save({ filename: fname + '.zip', data: blob }); S.dirty = false; toast('Saved ' + fname + '.zip. Remove the .zip ending to get the .3mf', 7000); } catch (e2) { if (!e2 || e2.code !== 'declined') toast('Save failed: ' + (e2 && e2.message || e2), 5000); }
+        return;
+      }
+      if (err && err.code === 'declined') return;
+      toast('Save failed: ' + (err && err.message || err), 5000); return;
+    }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  S.dirty = false; toast('Saved ' + fname + ' to Downloads');
+};
+window.addEventListener('beforeunload', (e) => { if (S.dirty && S.undo.length) { e.preventDefault(); e.returnValue = ''; } });
+
+buildSwatches(); updUndo(); resize(); requestAnimationFrame(loop);
+checkResume();
+if ('serviceWorker' in navigator && location.protocol === 'https:' && !location.hostname.endsWith('claude.ai') && !location.hostname.endsWith('claudeusercontent.com')) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+if (window.innerWidth < 700) $('side').classList.add('hide');
+}
+</script>
+</body>
+</html>
