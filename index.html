@@ -116,6 +116,12 @@ input[type=range]{width:100%;height:36px;accent-color:var(--acc)}
     <h3>Input</h3>
     <label class="chk"><input type="checkbox" id="cFinger" checked> Finger paints in Paint mode</label>
     <p class="note">Unticked automatically when an S Pen is detected: the pen paints and a finger rotates.</p>
+    <h3 style="margin-top:10px">Zoom speed <span class="val" id="vZoom"></span></h3>
+    <input type="range" id="rZoom" min="10" max="150" value="50">
+    <label class="chk"><input type="checkbox" id="cLock" checked> Lock two fingers to move <i>or</i> zoom</label>
+    <p class="note">When locked, a two-finger gesture picks move or zoom from how it starts, and sticks with it until a finger lifts.</p>
+    <label class="chk"><input type="checkbox" id="cPalm" checked> Palm rejection</label>
+    <p class="note">Ignores touches while the S Pen is near the screen or touching it, and large contact patches like a palm or the side of a hand.</p>
   </div>
   <div>
     <h3>3MF paint format</h3>
@@ -135,7 +141,8 @@ input[type=range]{width:100%;height:36px;accent-color:var(--acc)}
   <ul>
     <li><b>S Pen</b>: draw to paint. Fingers move the view.</li>
     <li><b>One finger</b>: paints in ✎ Paint mode, rotates in ✋ View mode.</li>
-    <li><b>Two fingers</b>: drag to move the model, pinch to zoom towards your fingers.</li>
+    <li><b>Two fingers</b>: drag to move the model, or pinch to zoom. Each gesture locks to whichever you start with until a finger lifts. Zoom speed is in the tool panel.</li>
+    <li><b>Palm rejection</b>: touches are ignored while the S Pen is near the screen, and large contacts like a resting palm are ignored all the time.</li>
     <li><b>Three fingers</b>: drag to rotate (handy when one finger is painting).</li>
     <li><b>Mouse</b>: left paints, right drag rotates, middle drag (or Shift + right) pans, wheel zooms.</li>
     <li><b>Keys</b>: 1–4 colour, [ ] brush size, Ctrl+Z / Ctrl+Y undo / redo.</li>
@@ -788,19 +795,35 @@ function zoomAt(f, cx, cy) {
   cam.dist = nd; updCam();
 }
 
+const ignored = new Set();
+let penTime = -1e9;
+const PALM_PX = 42;  // contact patch (CSS px) treated as a palm
+const isPalm = (e) => e.pointerType === 'touch' && Math.max(e.width || 0, e.height || 0) > PALM_PX;
 canvas.addEventListener('pointerdown', (e) => {
   if (!S.mesh) return;
+  const palmOn = $('cPalm').checked;
+  if (e.pointerType === 'pen') penTime = performance.now();
+  if (e.pointerType === 'touch' && palmOn && (isPalm(e) || (S.penSeen && performance.now() - penTime < 700) || (G && G.kind === 'paint' && G.type === 'pen'))) {
+    ignored.add(e.pointerId); return;
+  }
   canvas.setPointerCapture(e.pointerId);
-  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
   if (e.pointerType === 'pen' && !S.penSeen) {
     S.penSeen = true; S.fingerPaints = false; $('cFinger').checked = false;
     toast('S Pen detected: the pen paints, one finger rotates, two fingers move and zoom');
   }
+  // the pen always wins: drop any touch gesture in progress (probably a resting hand)
+  if (e.pointerType === 'pen' && G && G.type !== 'pen') {
+    if (G.kind === 'paint') cancelStroke();
+    for (const [id, p] of ptrs) if (p.type === 'touch') { ptrs.delete(id); if (palmOn) ignored.add(id); }
+    G = null;
+  }
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
   const x = e.clientX, y = e.clientY;
   if (e.pointerType === 'touch' && ptrs.size >= 2) {
-    if (G && G.kind === 'paint' && G.type === 'pen') { ptrs.delete(e.pointerId); return; } // palm while pen painting
+    if (G && G.kind === 'paint' && G.type === 'pen') { ptrs.delete(e.pointerId); return; }
     if (G && G.kind === 'paint') cancelStroke();
-    G = { kind: 'multi', prev: multiState() }; cur.style.display = 'none'; return;
+    const m = multiState();
+    G = { kind: 'multi', start: m, prev: m, lock: null }; cur.style.display = 'none'; return;
   }
   if (G) return;
   let kind;
@@ -814,18 +837,42 @@ canvas.addEventListener('pointerdown', (e) => {
   }
 });
 canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'pen') penTime = performance.now();
+  if (ignored.has(e.pointerId)) return;
   const p = ptrs.get(e.pointerId);
   const x = e.clientX, y = e.clientY;
   if (!p) { if (!G && (e.pointerType === 'mouse' || e.pointerType === 'pen')) showCursor(x, y); return; }
+  // a touch that spreads into a palm mid-gesture gets dropped
+  if (isPalm(e) && $('cPalm').checked && !(G && G.kind === 'paint' && G.id === e.pointerId && G.type !== 'touch')) {
+    ptrs.delete(e.pointerId); ignored.add(e.pointerId);
+    if (G && G.id === e.pointerId) { if (G.kind === 'paint') cancelStroke(); G = null; }
+    else if (G && G.kind === 'multi') { const m = multiState(); if (m) { G.start = G.prev = m; G.lock = null; } else G = null; }
+    return;
+  }
   p.x = x; p.y = y;
   if (!G) return;
   if (G.kind === 'multi') {
     const m = multiState(); if (!m) return;
     const pv = G.prev;
-    if (pv && pv.n === m.n) {
-      if (m.n === 2) { pan(m.cx - pv.cx, m.cy - pv.cy); if (pv.dist > 10 && m.dist > 10) zoomAt(pv.dist / m.dist, m.cx, m.cy); }
-      else orbit(m.cx - pv.cx, m.cy - pv.cy);
-    }
+    if (!pv || pv.n !== m.n) { G.start = G.prev = m; G.lock = null; return; }
+    const zs = +$('rZoom').value / 100;
+    const zf = (a, b) => Math.pow(a / b, zs);
+    if (m.n === 2) {
+      if ($('cLock').checked) {
+        if (!G.lock) {
+          const st = G.start, dd = Math.abs(m.dist - st.dist), dc = Math.hypot(m.cx - st.cx, m.cy - st.cy);
+          if (dd > 28 && dd > dc * 1.3) G.lock = 'zoom';
+          else if (dc > 16 && dd < dc) G.lock = 'pan';
+          if (G.lock) G.prev = m;  // start from here, no jump
+          return;
+        }
+        if (G.lock === 'pan') pan(m.cx - pv.cx, m.cy - pv.cy);
+        else if (pv.dist > 10 && m.dist > 10) zoomAt(zf(pv.dist, m.dist), m.cx, m.cy);
+      } else {
+        pan(m.cx - pv.cx, m.cy - pv.cy);
+        if (pv.dist > 10 && m.dist > 10) zoomAt(zf(pv.dist, m.dist), m.cx, m.cy);
+      }
+    } else orbit(m.cx - pv.cx, m.cy - pv.cy);
     G.prev = m; return;
   }
   if (e.pointerId !== G.id) return;
@@ -837,10 +884,12 @@ canvas.addEventListener('pointermove', (e) => {
   else if (G.kind === 'pan') { pan(x - G.x, y - G.y); G.x = x; G.y = y; }
 });
 function up(e) {
+  if (ignored.delete(e.pointerId)) return;
+  if (e.pointerType === 'pen') penTime = performance.now();
   if (!ptrs.has(e.pointerId)) return;
   ptrs.delete(e.pointerId);
   if (!G) return;
-  if (G.kind === 'multi') { if (![...ptrs.values()].some(p => p.type === 'touch')) G = null; else G.prev = multiState(); return; }
+  if (G.kind === 'multi') { if (![...ptrs.values()].some(p => p.type === 'touch')) G = null; else { const m = multiState(); if (m) { G.start = G.prev = m; G.lock = null; } } return; }
   if (e.pointerId === G.id) {
     if (G.kind === 'paint') endStroke();
     G = null;
@@ -892,8 +941,11 @@ $('bHelp').onclick = () => $('help').style.display = 'flex';
 $('bHelpX').onclick = $('help').onclick = (e) => { if (e.target === $('help') || e.target === $('bHelpX')) $('help').style.display = 'none'; };
 $('sFmt').onchange = saveSettings;
 
-function saveSettings() { try { localStorage.setItem('stlpaint', JSON.stringify({ pal: S.palHex, fmt: $('sFmt').value })); } catch (e) {} }
-try { const s = JSON.parse(localStorage.getItem('stlpaint') || 'null'); if (s) { if (s.pal) { S.palHex = s.pal; S.pal = s.pal.map((h, i) => i ? hex2rgb(h) : [0, 0, 0]); } if (s.fmt) $('sFmt').value = s.fmt; } } catch (e) {}
+function saveSettings() { try { localStorage.setItem('stlpaint', JSON.stringify({ pal: S.palHex, fmt: $('sFmt').value, zoom: +$('rZoom').value, lock: $('cLock').checked, palm: $('cPalm').checked })); } catch (e) {} }
+try { const s = JSON.parse(localStorage.getItem('stlpaint') || 'null'); if (s) { if (s.pal) { S.palHex = s.pal; S.pal = s.pal.map((h, i) => i ? hex2rgb(h) : [0, 0, 0]); } if (s.fmt) $('sFmt').value = s.fmt; if (s.zoom) $('rZoom').value = s.zoom; if (s.lock !== undefined) $('cLock').checked = s.lock; if (s.palm !== undefined) $('cPalm').checked = s.palm; } } catch (e) {}
+const updZoom = () => { $('vZoom').textContent = (+$('rZoom').value / 100).toFixed(1) + '×'; };
+$('rZoom').oninput = () => { updZoom(); saveSettings(); }; updZoom();
+$('cLock').onchange = saveSettings; $('cPalm').onchange = saveSettings;
 
 document.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
